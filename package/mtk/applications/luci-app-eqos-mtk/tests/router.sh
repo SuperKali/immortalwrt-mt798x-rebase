@@ -154,15 +154,15 @@ echo
 echo "== nftables =="
 NFT="$(r 'nft list chain inet eqos forward 2>/dev/null')"
 ok "esclusione hnat per ogni dispositivo (2 direzioni x 4)" \
-	"$(printf '%s\n' "$NFT" | grep -c 'meta mark set 0x00000099')" 8
+	"$(printf '%s\n' "$NFT" | grep -c 'meta mark set meta mark & 0xffffffc0 | 0x00000080')" 8
 has "regole di traffico che impostano la classe" \
 	"$(printf '%s\n' "$NFT" | grep -c 'meta priority set')" 6
 ok "le regole di traffico impostano anche una coda hardware" \
-	"$(printf '%s\n' "$NFT" | grep -c 'udp dport .* meta mark set 0x')" 2
+	"$(printf '%s\n' "$NFT" | grep -c 'udp dport .* meta mark set meta mark')" 2
 # By default no service rule may step over a device limit: the guard on the
 # exception tag has to be there.
 ok "ogni regola di classe rispetta il tag di esclusione" \
-	"$(printf '%s\n' "$NFT" | grep 'meta priority set' | grep -vc '0x00000099')" 0
+	"$(printf '%s\n' "$NFT" | grep 'meta priority set' | grep -vc '0x00000080')" 0
 GLOB="$(r 'nft list chain inet eqos forward_global 2>/dev/null')"
 ok "due regole catch-all" "$(printf '%s\n' "$GLOB" | grep -c 'counter')" 2
 
@@ -225,7 +225,7 @@ ok "nessun filtro sul dispositivo WAN" \
 # nella stessa regola: i due campi non si pestano i piedi.
 ok "ogni regola per dispositivo porta tag e classe" \
 	"$(r 'nft list chain inet eqos forward 2>/dev/null |
-		grep -c "meta mark set 0x00000099 meta priority set"')" 8
+		grep -c "| 0x00000080 meta priority set"')" 8
 ok "le classi di upload stanno dove escono i pacchetti" \
 	"$(printf '%s\n' "$UP" | grep -c 'class htb')" 7
 ok "il catch-all di upload e' quello del dispositivo WAN" \
@@ -235,9 +235,9 @@ echo
 echo "== rpc =="
 ok "getStatus elenca sei regole" \
 	"$(r 'ubus call luci.eqos getStatus 2>/dev/null' | grep -c '"slot"')" 6
-# Every reported slot belongs to a rule or is the catch-all. The exception tag
-# 0x99, run through the qid formula, used to come out as slot 122: a slot
-# nobody owns, holding everybody's bytes.
+# Every reported slot belongs to a rule or is the catch-all. The exception bit
+# 0x80, run through the qid formula, would come out as slot 97: a slot nobody
+# owns, holding everybody's bytes.
 ok "getRuleStats non riporta slot fantasma" \
 	"$(r 'known="$(cut -f1 /var/run/eqos.map | tr "\n" " ") 31"
 		for s in $(ubus call luci.eqos getRuleStats 2>/dev/null |
@@ -381,18 +381,18 @@ echo
 echo "== le regole di servizio non svuotano i limiti dei dispositivi =="
 ok "di serie ogni regola rispetta il tag del dispositivo" \
 	"$(r 'nft list chain inet eqos forward 2>/dev/null |
-		grep "meta priority set" | grep -vc "0x00000099"')" 0
+		grep "meta priority set" | grep -vc "0x00000080"')" 0
 has "e la guardia c'e' su quelle che la classe la scrivono" \
 	"$(r 'nft list chain inet eqos forward 2>/dev/null |
-		grep -c "meta mark != 0x00000099 counter.*meta priority set"')" 1
+		grep -c "meta mark & 0x00000080 == 0x00000000 counter.*meta priority set"')" 1
 ok "con override la guardia sparisce" \
 	"$(r 'uci -q set eqos.tvoip.override=1; uci -q commit eqos
 		/etc/init.d/eqos restart >/dev/null 2>&1; sleep 2
 		nft list chain inet eqos forward 2>/dev/null |
-			grep "meta priority set" | grep -vc "0x00000099"' | tail -1)" 6
+			grep "meta priority set" | grep -vc "0x00000080"' | tail -1)" 6
 ok "e la regola resta comunque dopo quelle dei dispositivi" \
 	"$(r 'nft --handle list chain inet eqos forward 2>/dev/null |
-		awk "/meta mark set 0x00000099/ { d = \$NF } /meta priority set/ && !/0x00000099/ { t = \$NF }
+		awk "/[|] 0x00000080/ { d = \$NF } /meta priority set/ && !/0x00000080/ { t = \$NF }
 		     END { print (t > d) ? \"si\" : \"no\" }"')" si
 ok "e senza tetto proprio arriva l'avviso" \
 	"$(r 'grep -c "no ceiling of its own" /var/run/eqos.warn 2>/dev/null')" 1
@@ -417,7 +417,7 @@ ok "il dispositivo WAN torna a una classe sola oltre la radice" \
 	"$(r "tc class show dev ${WANDEV:-nessuno} 2>/dev/null | grep -c 'class htb'")" 2
 ok "le regole non portano piu' la classe nel pacchetto" \
 	"$(r 'nft list chain inet eqos forward 2>/dev/null |
-		grep -c "meta mark set 0x00000099 meta priority set"')" 0
+		grep -c "| 0x00000080 meta priority set"')" 0
 r 'uci -q set eqos.config.classifier=priority; uci -q commit eqos
 	/etc/init.d/eqos restart >/dev/null 2>&1; sleep 3' >/dev/null 2>&1
 ok "e si torna indietro" \
